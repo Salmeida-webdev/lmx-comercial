@@ -1,0 +1,12 @@
+{
+  "name": "lmx-comercial-api",
+  "main": "dist/server/cloud.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{"name": "DATA", "class_name": "LmxStorage"}]
+  },
+  "exports": {
+    "LmxStorage": {"type": "durable-object", "storage": "sqlite"}
+  },
+  "vars": {"APP_ORIGIN": "https://lmxcomercial.netlify.app"}
+}
