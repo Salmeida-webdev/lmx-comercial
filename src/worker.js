@@ -8,7 +8,7 @@ function stableString(v){if(Array.isArray(v))return '['+v.map(stableString).join
 async function hash(v){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function authorizedToken(request,token){const h=request.headers.get('authorization')||'';if(!token||!h.startsWith('Bearer '))return false;const a=await hash(h.slice(7)),b=await hash(token);let n=0;for(let i=0;i<a.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0}
 async function audit(db,user,action){if(!db||!user)return;await db.prepare('INSERT INTO access_audit (id,actor_hash,action,at) VALUES (?,?,?,?)').bind(crypto.randomUUID(),await hash(user),action,new Date().toISOString()).run()}
-async function ingest(request,env){
+async function ingest(request,env,daily=null){
  if(!await authorizedToken(request,env.INGEST_TOKEN))return jsonResponse({error:'Credencial de ingestão inválida'},401);
  if(!env.DB)return jsonResponse({error:'Banco indisponível'},503);
  const minute=Math.floor(Date.now()/60000),bucket='ingest:'+minute;
@@ -24,7 +24,9 @@ async function ingest(request,env){
  if(!body||Object.keys(body).some(k=>!['schema','source','batchId','completeness','events','collectedAt','checkpoint','reason'].includes(k))||body.schema!==1||body.source!=='99freelas'||typeof body.batchId!=='string'||!/^[\w.-]{1,100}$/.test(body.batchId)||!['completa','parcial','falha'].includes(body.completeness)||!Array.isArray(body.events)||body.events.length>80||!isoDate(body.collectedAt)||(body.checkpoint!==undefined&&!/^[a-zA-Z0-9_.:-]{1,120}$/.test(body.checkpoint))||(body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>120))||(body.completeness==='falha'&&body.events.length>0))
  return jsonResponse({error:'Lote inválido'},400);
  const digest=await hash(stableString(body));
- if(env.PROD_KV){
+ if(daily){
+  if(!isDailyApproved(daily,body))return jsonResponse({error:'Lote diário sem autorização'},403);
+ }else if(env.PROD_KV){
   const approval=await readBatchApproval(env.PROD_KV);
   if(!isProductionApproved(approval,body,digest))
    return jsonResponse({error:'Lote sem autorização de produção'},403);
@@ -86,8 +88,13 @@ async function dashboard(request,env,url){
  return jsonResponse({...view,mode:'live',truncated,filters,lastSyncAt:lastSync?.received_at||null,hasCollection:events.length>0});
 }
 export default {
- async scheduled(controller,env){await processProductionInbox(env)},
+ async scheduled(controller,env){
+  const now=controller?.scheduledTime??Date.now();
+  const results=await Promise.allSettled([processProductionInbox(env),processDailyInbox(env,now)]);
+  const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;
+ },
  async fetch(request,env,ctx){
+  if(env.DAILY_METRICS_MODE==='homologacao')return jsonResponse({error:'Página não encontrada'},404);
   const url=new URL(request.url);
   if(!env.DB && env.DATA)env={...env,DB:new ObjectD1(env.DATA)};
   try{

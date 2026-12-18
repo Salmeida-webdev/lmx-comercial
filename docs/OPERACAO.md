@@ -37,3 +37,12 @@ Use a recuperação pontual do Durable Object e as ferramentas administrativas a
 5. Verifique as rotas privadas, login, logout, token revogado e fluxo de ingestão sintética antes de autorizar coleta real.
 
 O armazenamento Cloudflare tem recuperação pontual conforme a disponibilidade do plano. Mantenha cópias verificadas e restritas. Não execute expurgos sem autorização.
+
+## Transporte diário de métricas (desativado por padrão)
+
+Além do lote pontual já autorizado, a rotina existente pode encaminhar metadados a um namespace privado dedicado `DAILY_KV`. Nenhum cliente do painel pode configurar a política: a ativação requer `DAILY_METRICS_ENABLED=true`, `DAILY_METRICS_MODE=producao` e `DAILY_METRICS_FROM=AAAAMMDD` na configuração administrada do Worker. A opção só é válida em produção com os bindings `PROD_KV` e `DATA` já existentes. Não alterar o controle de lotes pontuais.
+
+- Em America/Fortaleza, o Worker recebe `real-daily-AAAAMMDD` da rodada das 19h30; retoma até as 06h do dia seguinte. Até 30 projetos distintos e 80 eventos; `reason` tem limite de 120 caracteres. Enviar cadastro/atualização apenas com chave estável e revisão conferida; não recriar fatos já gravados com novos IDs.
+- Escrever via conector autenticado em `inbox:<batchId>:01`. Para confirmação de idempotência ou recuperação autorizada, usar `inbox:<batchId>:02` com os mesmos bytes. Consultar `receipt:<batchId>:01` ou `:02` e `panel:current` no namespace diário. Um recibo perdido depois de persistir é recuperado como reenvio, não duplica a contagem. Conteúdo diferente com ID já persistido recebe 409.
+- `panel:current.lastBatch` identifica horário e cobertura do último lote diário processado. `lastSyncAt` continua reservado para coleta completa. Coleta parcial não é falha de transporte, mas não equivale a cobertura integral. Sem recibo, preservar a chave e informar pendência; não reenviar mensagens da 99Freelas.
+- Homologação usa Worker, KV e Durable Object isolados, `DAILY_METRICS_MODE=homologacao`, sem `PROD_KV`. Só consome `synthetic-daily-AAAAMMDD` com eventos marcados como sintéticos, e a interface HTTP retorna 404. Não encaminhar dados da conta real. Para suspender, desativar a entrada diária sem apagar o histórico ou mudar a rotina de follow-ups.
