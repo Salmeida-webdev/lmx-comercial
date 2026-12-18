@@ -2,13 +2,13 @@
 
 ## Ambientes
 
-Para homologação com gravação, use Worker, namespace SQLite e credenciais distintos. A demonstração pública contém apenas dados sintéticos em memória. Mantenha o acesso real protegido na API. A rotina de mensagens das 19h30 em America/Fortaleza permanece independente e intocada.
+Para homologação com gravação, use Worker, namespace SQLite e KV distintos. A interface de produção não oferece demonstração. Mantenha o acesso real protegido na API. A rotina de mensagens das 19h30 em America/Fortaleza permanece independente e intocada.
 
 ## Coleta e transporte
 
 O Copiloto deve usar uma sessão autorizada, observar apenas os campos necessários e identificar o papel do autor. Registre referências opacas de evidência, horários UTC e cobertura. Não guarde conversas completas, contatos, cookies ou credenciais.
 
-O comando `node scripts/collector.mjs < lote.json` recebe o lote pelo ambiente autorizado. O token fica no cofre do processo. A implementação não lê a plataforma nem envia mensagens. A execução pelo Copiloto depende de um meio autorizado de acesso e de escrita segura ainda não comprovado.
+O transporte pelo conector Cloudflare está descrito em TRANSPORTE-KV.md. O coletor legado também aceita lotes por HTTPS com token no cofre do processo. Nenhum dos transportes lê a plataforma ou envia mensagens.
 
 Após falha de rede ou gravação, reutilize o lote e seu ID. O servidor devolve os resultados anteriores para o mesmo conteúdo. Um ID reutilizado com conteúdo diferente recebe conflito. Revise rejeições antes de avançar o ponto de retomada. Eventos corrigidos usam a próxima revisão da mesma chave.
 

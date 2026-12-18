@@ -24,6 +24,23 @@ async function ingest(request,env){
  if(!body||Object.keys(body).some(k=>!['schema','source','batchId','completeness','events','collectedAt','checkpoint','reason'].includes(k))||body.schema!==1||body.source!=='99freelas'||typeof body.batchId!=='string'||!/^[\w.-]{1,100}$/.test(body.batchId)||!['completa','parcial','falha'].includes(body.completeness)||!Array.isArray(body.events)||body.events.length>80||!isoDate(body.collectedAt)||(body.checkpoint!==undefined&&!/^[a-zA-Z0-9_.:-]{1,120}$/.test(body.checkpoint))||(body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>120))||(body.completeness==='falha'&&body.events.length>0))
  return jsonResponse({error:'Lote inválido'},400);
  const digest=await hash(stableString(body));
+ if(env.PROD_KV){
+  const approval=await readBatchApproval(env.PROD_KV);
+  if(!isProductionApproved(approval,body,digest))
+   return jsonResponse({error:'Lote sem autorização de produção'},403);
+ }
+ if(env.DB.commitIngest){
+  const candidates=[];
+  for(const e of body.events){
+   const error=validateEvent(e)||(!e.evidence?'evidencia_ausente':null);
+   if(error){candidates.push({key:typeof e?.key==='string'?e.key.slice(0,150):null,error});continue}
+   const digest=await hash(stableString({type:e.type,occurredAt:e.occurredAt,data:e.data}));
+   candidates.push({event:e,digest});
+  }
+  const result=await env.DB.commitIngest(body,digest,candidates);
+  return jsonResponse(result.body,result.status);
+ }
+
  const prev=await env.DB.prepare('SELECT digest,result FROM ingest_batches WHERE source=? AND batch_id=?').bind(body.source,body.batchId).first();
  if(prev){if(prev.digest!==digest)return jsonResponse({error:'Identificador de lote já usado com conteúdo diferente'},409);return jsonResponse({...JSON.parse(prev.result),replayed:true})}
  const results=[];const pending=[];const seen=new Map();
@@ -65,10 +82,11 @@ async function dashboard(request,env,url){
  const batches=(await env.DB.prepare('SELECT * FROM ingest_batches ORDER BY received_at DESC LIMIT 30').all()).results;
  const view=makeView(events,now,filters);
  view.batches=batches.map(b=>{const r=JSON.parse(b.result);return {source:b.source,id:b.batch_id,at:b.received_at,completeness:b.completeness,collectedAt:r.collectedAt||null,reason:r.reason||null,checkpoint:r.checkpoint||null,received:r.received,accepted:r.results.filter(x=>['criado','corrigido'].includes(x.status)).length,duplicates:r.results.filter(x=>x.status==='duplicado').length,rejected:r.results.filter(x=>x.status==='rejeitado').length}});
- const lastSync=await env.DB.prepare("SELECT received_at FROM ingest_batches WHERE completeness='completa' AND NOT EXISTS (SELECT 1 FROM json_each(ingest_batches.result,'$.results') WHERE json_extract(value,'$.status')='rejeitado') ORDER BY received_at DESC LIMIT 1").first();
- return jsonResponse({...view,mode:'live',truncated,filters,lastSyncAt:lastSync?.received_at||null,hasCollection:events.length>0||batches.length>0});
+ const lastSync=await env.DB.prepare("SELECT received_at FROM ingest_batches WHERE completeness='completa' AND json_extract(result,'$.received')>0 AND NOT EXISTS (SELECT 1 FROM json_each(ingest_batches.result,'$.results') WHERE json_extract(value,'$.status')='rejeitado') ORDER BY received_at DESC LIMIT 1").first();
+ return jsonResponse({...view,mode:'live',truncated,filters,lastSyncAt:lastSync?.received_at||null,hasCollection:events.length>0});
 }
 export default {
+ async scheduled(controller,env){await processProductionInbox(env)},
  async fetch(request,env,ctx){
   const url=new URL(request.url);
   if(!env.DB && env.DATA)env={...env,DB:new ObjectD1(env.DATA)};

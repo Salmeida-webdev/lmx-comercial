@@ -5,6 +5,10 @@
   "durable_objects": {
     "bindings": [{"name": "DATA", "class_name": "LmxStorage"}]
   },
+  "kv_namespaces": [
+    {"binding": "PROD_KV", "id": "3f9c8bf71c2546e7896cc2178a3b13bd"}
+  ],
+  "triggers": {"crons": ["*/5 * * * *"]},
   "exports": {
     "LmxStorage": {"type": "durable-object", "storage": "sqlite"}
   },

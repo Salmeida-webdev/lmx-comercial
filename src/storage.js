@@ -13,6 +13,10 @@ class ObjectD1 {
    async run(){await db.send('query',[statement]);return {success:true}}};
  }
  async batch(statements){return this.send('batch',statements.map(s=>s.statement))}
+ async commitIngest(body,digest,candidates){
+  const r=await this.stub.fetch('https://storage.internal/',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op:'ingest',body,digest,candidates})});
+  if(!r.ok)throw Error('storage');return await r.json();
+ }
 }
 export class LmxStorage {
  constructor(ctx){
@@ -29,7 +33,12 @@ export class LmxStorage {
  async fetch(request){
   if(request.method!=='POST')return new Response(null,{status:405});
   try{
-   const {op,statements}=await request.json();
+   const payload=await request.json();
+   const {op,statements}=payload;
+   if(op==='ingest'){
+    if(!payload.body||!Array.isArray(payload.candidates)||payload.candidates.length>80)return new Response(null,{status:400});
+    return Response.json(this.ctx.storage.transactionSync(()=>commitSqlIngest(this.ctx.storage.sql,payload.body,payload.digest,payload.candidates)));
+   }
    if(!['query','batch'].includes(op)||!Array.isArray(statements)||statements.length>100)return new Response(null,{status:400});
    const execute=()=>statements.map(({sql,values})=>this.ctx.storage.sql.exec(sql,...values).toArray());
    const result=op==='batch'?this.ctx.storage.transactionSync(execute):execute();
