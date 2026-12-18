@@ -2,7 +2,7 @@
 
 ## Ambientes
 
-Para homologação com gravação, use Worker, namespace SQLite e credenciais distintos. A demonstração pública contém apenas dados sintéticos em memória. Mantenha o acesso real protegido na API. A rotina de mensagens das 19h30 em America/Fortaleza permanece independente e intocada.
+Para homologação com gravação, use Worker, namespace SQLite e credenciais distintos. Os exemplos sintéticos ficam apenas nos testes isolados. Mantenha o acesso real protegido na API. A rotina de mensagens das 19h30 em America/Fortaleza permanece independente e intocada.
 
 ## Coleta e transporte
 
@@ -16,7 +16,7 @@ Registre falhas de acesso em lote com cobertura falha, motivo curto e lista de e
 
 ## Segurança
 
-A leitura real exige identidade autorizada. O token de máquina só permite ingestão. Revogue o token no Worker e substitua-o no coletor quando houver comprometimento. Respostas da API usam no-store. Validação de eventos e limites de tamanho e frequência protegem a ingestão. O acesso por chave usa um hash SHA-256 e sessões assinadas. A identidade OIDC externa opcional exige configuração e teste próprios.
+A leitura do painel exige identidade autorizada. O token legado de máquina permite ingestão. O Copiloto usa credenciais próprias conforme docs/COPILOTO.md. Revogue o token no Worker e substitua-o no coletor quando houver comprometimento. Respostas da API usam no-store. Validação de eventos e limites de tamanho e frequência protegem a ingestão. O acesso por chave usa um hash SHA-256 e sessões assinadas. A identidade OIDC externa opcional exige configuração e teste próprios.
 
 ## Retenção proposta
 

@@ -7,9 +7,25 @@ function jsonResponse(obj,status=200){return new Response(JSON.stringify(obj),{s
 function stableString(v){if(Array.isArray(v))return '['+v.map(stableString).join(',')+']';if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stableString(v[k])).join(',')+'}';return JSON.stringify(v)}
 async function hash(v){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function authorizedToken(request,token){const h=request.headers.get('authorization')||'';if(!token||!h.startsWith('Bearer '))return false;const a=await hash(h.slice(7)),b=await hash(token);let n=0;for(let i=0;i<a.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0}
+// As credenciais de serviço são independentes da sessão humana e da ingestão legada.
+const COPILOT_TYPES=new Set(['project','proposal','message','advance','accept','guarantee','close','milestone','attempt','profile']);
+async function sameToken(a,b){
+ if(!a||!b)return false;
+ const x=await hash(a),y=await hash(b);let n=0;
+ for(let i=0;i<x.length;i++)n|=x.charCodeAt(i)^y.charCodeAt(i);
+ return n===0;
+}
+async function copilotAuthorized(request,env,kind){
+ const token=kind==='read'?env.COPILOT_READ_TOKEN:env.COPILOT_WRITE_TOKEN;
+ const other=kind==='read'?env.COPILOT_WRITE_TOKEN:env.COPILOT_READ_TOKEN;
+ if(typeof token!=='string'||token.length<32||await sameToken(token,other)||await sameToken(token,env.INGEST_TOKEN))return false;
+ return authorizedToken(request,token);
+}
 async function audit(db,user,action){if(!db||!user)return;await db.prepare('INSERT INTO access_audit (id,actor_hash,action,at) VALUES (?,?,?,?)').bind(crypto.randomUUID(),await hash(user),action,new Date().toISOString()).run()}
 async function ingest(request,env){
- if(!await authorizedToken(request,env.INGEST_TOKEN))return jsonResponse({error:'Credencial de ingestão inválida'},401);
+ const scoped=await copilotAuthorized(request,env,'write');
+ const legacy=!!env.INGEST_TOKEN&&!await sameToken(env.INGEST_TOKEN,env.COPILOT_READ_TOKEN)&&!await sameToken(env.INGEST_TOKEN,env.COPILOT_WRITE_TOKEN)&&await authorizedToken(request,env.INGEST_TOKEN);
+ if(!scoped&&!legacy)return jsonResponse({error:'Credencial de ingestão inválida'},401);
  if(!env.DB)return jsonResponse({error:'Banco indisponível'},503);
  const minute=Math.floor(Date.now()/60000),bucket='ingest:'+minute;
  await env.DB.prepare('DELETE FROM ingest_rate WHERE expires_at < ?').bind(new Date().toISOString()).run();
@@ -23,6 +39,7 @@ async function ingest(request,env){
  let body;try{const bytes=new Uint8Array(size);let i=0;for(const c of chunks){bytes.set(c,i);i+=c.length}body=JSON.parse(new TextDecoder().decode(bytes))}catch{return jsonResponse({error:'JSON inválido'},400)}
  if(!body||Object.keys(body).some(k=>!['schema','source','batchId','completeness','events','collectedAt','checkpoint','reason'].includes(k))||body.schema!==1||body.source!=='99freelas'||typeof body.batchId!=='string'||!/^[\w.-]{1,100}$/.test(body.batchId)||!['completa','parcial','falha'].includes(body.completeness)||!Array.isArray(body.events)||body.events.length>80||!isoDate(body.collectedAt)||(body.checkpoint!==undefined&&!/^[a-zA-Z0-9_.:-]{1,120}$/.test(body.checkpoint))||(body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>120))||(body.completeness==='falha'&&body.events.length>0))
  return jsonResponse({error:'Lote inválido'},400);
+ if(scoped&&body.events.some(e=>!e||!COPILOT_TYPES.has(e.type)))return jsonResponse({error:'Tipo de evento fora da permissão do Copiloto'},403);
  const digest=await hash(stableString(body));
  const prev=await env.DB.prepare('SELECT digest,result FROM ingest_batches WHERE source=? AND batch_id=?').bind(body.source,body.batchId).first();
  if(prev){if(prev.digest!==digest)return jsonResponse({error:'Identificador de lote já usado com conteúdo diferente'},409);return jsonResponse({...JSON.parse(prev.result),replayed:true})}
@@ -34,7 +51,8 @@ async function ingest(request,env){
   const previous=seen.get(key)||await env.DB.prepare('SELECT digest FROM event_log WHERE source=? AND event_key=? AND revision=?').bind(body.source,e.key,revision).first();
   if(previous){results.push({key:e.key,status:previous.digest===fingerprint?'duplicado':'rejeitado',...(previous.digest!==fingerprint?{reason:'chave_em_conflito'}:{})});continue}
   if(revision>1){
-   const prior=await env.DB.prepare('SELECT revision FROM event_log WHERE source=? AND event_key=? ORDER BY revision DESC LIMIT 1').bind(body.source,e.key).first();
+   const prior=await env.DB.prepare('SELECT revision,type FROM event_log WHERE source=? AND event_key=? ORDER BY revision DESC LIMIT 1').bind(body.source,e.key).first();
+   if(scoped&&prior&&prior.type!==e.type){results.push({key:e.key,status:'rejeitado',reason:'tipo_de_revisao_incompativel'});continue}
    if(!prior||prior.revision!==revision-1){results.push({key:e.key,status:'rejeitado',reason:'revisao_anterior_ausente'});continue}
   }
   seen.set(key,{digest:fingerprint});pending.push(env.DB.prepare('INSERT OR IGNORE INTO event_log (source,event_key,revision,type,occurred_at,collected_at,payload,digest,evidence_ref) VALUES (?,?,?,?,?,?,?,?,?)').bind(body.source,e.key,revision,e.type,e.occurredAt,e.collectedAt,JSON.stringify(e.data),fingerprint,e.evidence));
@@ -48,6 +66,27 @@ async function ingest(request,env){
   throw err;
  }
  return jsonResponse(result);
+}
+// Projeção mínima para automação. Não retorna conversas, títulos ou dados brutos.
+async function copilotSummary(request,env,url){
+ if(!await copilotAuthorized(request,env,'read'))return jsonResponse({error:'Credencial de leitura inválida'},401);
+ const days=Number(url.searchParams.get('days')||90);
+ if(![0,7,30,90].includes(days)||[...url.searchParams.keys()].some(k=>k!=='days'))return jsonResponse({error:'Filtro inválido'},400);
+ if(!env.DB)return jsonResponse({error:'Banco indisponível'},503);
+ const now=Date.now();
+ const rows=await env.DB.prepare('SELECT e.* FROM event_log e WHERE NOT EXISTS (SELECT 1 FROM event_log n WHERE n.source=e.source AND n.event_key=e.event_key AND n.revision>e.revision) ORDER BY e.occurred_at DESC LIMIT 5001').all();
+ const events=rows.results.slice(0,5000).map(r=>({key:r.event_key,revision:r.revision,type:r.type,occurredAt:r.occurred_at,collectedAt:r.collected_at,data:JSON.parse(r.payload)}));
+ const view=makeView(events,now,{days});
+ const metrics=Object.fromEntries(Object.entries(view.metrics).map(([key,m])=>[key,{n:m.n,den:m.den,rate:m.rate}]));
+ const queue=view.operations.projects.flatMap(p=>p.plan.map(m=>({projectId:p.projectId,key:m.key,code:m.code,state:m.state,dueAt:m.dueAt})))
+  .filter(m=>['devido','elegivel','aguardando_segundo','remarcado','bloqueado','tentativa','confirmacao_pendente'].includes(m.state))
+  .sort((a,b)=>a.dueAt.localeCompare(b.dueAt));
+ const batches=(await env.DB.prepare('SELECT batch_id,received_at,completeness,result FROM ingest_batches ORDER BY received_at DESC LIMIT 30').all()).results.map(b=>{
+  const r=JSON.parse(b.result);return {id:b.batch_id,at:b.received_at,completeness:b.completeness,received:r.received,accepted:r.results.filter(x=>['criado','corrigido'].includes(x.status)).length,duplicates:r.results.filter(x=>x.status==='duplicado').length,rejected:r.results.filter(x=>x.status==='rejeitado').length};
+ });
+ const last=await env.DB.prepare("SELECT received_at FROM ingest_batches WHERE completeness='completa' AND NOT EXISTS (SELECT 1 FROM json_each(ingest_batches.result,'$.results') WHERE json_extract(value,'$.status')='rejeitado') ORDER BY received_at DESC LIMIT 1").first();
+ await audit(env.DB,'service:copilot:read','consulta_resumo');
+ return jsonResponse({schema:1,days,metrics,followup:view.followup,total:view.total,queue:queue.slice(0,100),queueTruncated:queue.length>100,batches,lastSyncAt:last?.received_at||null,truncated:rows.results.length>5000});
 }
 async function dashboard(request,env,url){
  const user=await identity(request,env);
@@ -74,6 +113,7 @@ export default {
   if(!env.DB && env.DATA)env={...env,DB:new ObjectD1(env.DATA)};
   try{
    if(url.pathname.startsWith('/auth/'))return await authRoute(request,env,url.pathname);
+   if(url.pathname==='/api/copilot/summary')return request.method==='GET'?await copilotSummary(request,env,url):jsonResponse({error:'Método não permitido'},405);
    if(url.pathname==='/api/ingest')return request.method==='POST'?await ingest(request,env):jsonResponse({error:'Método não permitido'},405);
    if(url.pathname==='/api/dashboard')return request.method==='GET'?await dashboard(request,env,url):jsonResponse({error:'Método não permitido'},405);
    if(url.pathname==='/api/session')return jsonResponse({authenticated:!!(await identity(request,env)),externalLogin:oidcConfigured(env),keyLogin:keyConfigured(env)});
