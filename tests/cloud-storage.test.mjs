@@ -20,13 +20,16 @@ test('SQLite isolado, login, sessão, ingestão e revogação',async()=>{
  const login=(origin,key)=>call('/auth/key',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({key})});
  try{
   assert.equal((await call('/api/dashboard?mode=live')).status,401);
-  assert.equal((await call('/api/dashboard?mode=demo')).status,200);
+  assert.equal((await call('/api/dashboard?mode=demo')).status,401);
   assert.equal((await login('https://evil.example',key)).status,403);
   assert.equal((await login(env.APP_ORIGIN,'wrong')).status,401);
   const response=await login(env.APP_ORIGIN,key);assert.equal(response.status,200);
   const cookie=response.headers.get('set-cookie').split(';')[0];
   assert.match(response.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Lax/);
-  assert.equal((await call('/api/dashboard?mode=live',{headers:{cookie}})).status,200);
+  assert.equal((await call('/api/dashboard?mode=demo',{headers:{cookie}})).status,400);
+  const empty=await call('/api/dashboard',{headers:{cookie}});assert.equal(empty.status,200);
+  const view=await empty.json();assert.equal(view.hasCollection,false);assert.equal(view.lastSyncAt,null);
+  assert.equal(view.total,0);assert.deepEqual(view.batches,[]);assert.equal(view.metrics.response.rate,null);
   assert.equal((await call('/api/dashboard?mode=live',{headers:{cookie:cookie+'x'}})).status,401);
   assert.equal((await call('/api/ingest',{method:'POST',headers:{authorization:'Bearer wrong'},body:'{}'})).status,401);
   assert.equal((await call('/auth/logout',{method:'POST',headers:{origin:'https://evil.example'}})).status,403);

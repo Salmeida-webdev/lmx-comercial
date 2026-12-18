@@ -30,7 +30,7 @@ const paths={
 };
 function icon(name,extra=''){return '<svg class="ico '+extra+'" viewBox="0 0 24 24" aria-hidden="true">'+(paths[name]||paths.info)+'</svg>'}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const $=s=>document.querySelector(s), fmt=n=>new Intl.NumberFormat('pt-BR').format(n), pct=n=>n==null?'—':fmt(n)+'%';
+const $=s=>document.querySelector(s), fmt=n=>new Intl.NumberFormat('pt-BR').format(n), pct=n=>n==null?'Sem dados':fmt(n)+'%';
 const dateFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'short',year:'numeric'});
 const shortFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'short'});
 const timeFmt=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -56,7 +56,7 @@ const pageInfo={
  inteligencia:['Análises','Compare recortes com cobertura e limites de interpretação.','analises'],
  relatorios:['Relatórios','Exporte os indicadores do recorte com suas definições e fontes.','relatorios']
 };
-let state={page:titles[location.hash.slice(1)]?location.hash.slice(1):'hoje',mode:'demo',days:90,category:'',origin:'',affinity:'',chart:'weekly',query:'',status:'',queue:'',filtersOpen:false,data:null,session:null};
+let state={page:titles[location.hash.slice(1)]?location.hash.slice(1):'hoje',days:90,category:'',origin:'',affinity:'',chart:'weekly',query:'',status:'',queue:'',filtersOpen:false,data:null,session:null};
 let requestId=0,toastTimer;
 function toast(msg){const el=$('.toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3000)}
 function nav(){
@@ -70,16 +70,46 @@ function go(page,queue=''){
  render();window.scrollTo({top:0,behavior:'instant'});$('#content').focus({preventScroll:true});
 }
 function modeLabel(){
- $('#modeButton').innerHTML=icon(state.mode==='demo'?'layers':'lock')+(state.mode==='demo'?'Dados de teste':'Área privada')+icon('chevron');
+ $('#modeButton').innerHTML=icon('lock')+(state.session?.authenticated?'Sair':'Área privada');
+ $('#modeButton').hidden=!state.session?.authenticated;
+}
+function clearPrivate(){
+ state.data=null;++requestId;
+ if($('#dialog').open)$('#dialog').close();
+ $('#dialogContent').innerHTML='';
+ document.querySelectorAll('body > .print-sheet').forEach(el=>el.remove());
+ closeMenu();document.body.classList.add('signed-out');$('#nav').innerHTML='';modeLabel();
+}
+function loginScreen(){
+ clearPrivate();const session=state.session||{};
+ $('#content').innerHTML='<section class="access-card"><img src="/assets/logo.svg" alt="LMX"><div class="eyebrow">Workspace LMX</div><h1>Área privada</h1><p>Entre para acessar o painel comercial.</p>'+
+ (session.keyLogin?'<form id="keyLogin" class="login-form"><label for="accessKey">Chave de acesso</label><input id="accessKey" type="password" autocomplete="current-password" required maxlength="256"><button class="btn" type="submit">Entrar na área privada</button><p id="loginError" role="alert"></p></form>':
+ session.externalLogin?'<a class="btn" href="/auth/login">Entrar com a conta autorizada</a>':'<p>O acesso privado está indisponível. Tente novamente.</p><button class="btn outline" data-action="bootstrap">Tentar novamente</button>')+'</section>';
+}
+function unavailable(){
+ clearPrivate();
+ $('#content').innerHTML='<div class="empty">'+icon('alert')+'<b>Dados indisponíveis</b><p>Não foi possível consultar o serviço ou o banco. Tente novamente.</p><button class="btn outline" data-action="bootstrap">Tentar novamente</button></div>';
+}
+async function bootstrap(){
+ const id=++requestId;state.data=null;document.body.classList.add('signed-out');
+ $('#content').innerHTML='<div class="loading">Verificando acesso…</div>';
+ try{
+  const r=await fetch('/api/session',{cache:'no-store'});if(!r.ok)throw Error();
+  const session=await r.json();if(id!==requestId)return;state.session=session;
+  if(!session.authenticated){loginScreen();return}
+  document.body.classList.remove('signed-out');await load();
+ }catch{if(id===requestId)unavailable()}
 }
 async function load(){
+ if(!state.session?.authenticated){loginScreen();return}
  const id=++requestId;modeLabel();
- const q=new URLSearchParams({mode:state.mode,days:String(state.days),category:state.category,origin:state.origin,affinity:state.affinity});
+ const q=new URLSearchParams({days:String(state.days),category:state.category,origin:state.origin,affinity:state.affinity});
  try{
-  const r=await fetch('/api/dashboard?'+q,{cache:'no-store'});const d=await r.json();if(id!==requestId)return;
-  if(!r.ok){if(r.status===401){state.data=null;nav();$('#content').innerHTML='<div class="empty">'+icon('lock')+'<b>Área privada</b><p>Entre com a conta autorizada do painel para consultar dados reais.</p>'+(state.session?.externalLogin?'<a href="/auth/login">Entrar</a>':'')+'<button class="btn outline" data-mode="demo">Voltar aos dados de teste</button></div>';return}throw Error(d.error||'Falha ao carregar')}
-  state.data=d;render();
- }catch(e){if(id!==requestId)return;state.data=null;nav();$('#content').innerHTML='<div class="empty">'+icon('alert')+'<b>Não foi possível carregar os dados</b>'+esc(e.message)+'<div><button class="btn outline" data-action="retry">Tentar novamente</button></div></div>'}
+  const r=await fetch('/api/dashboard?'+q,{cache:'no-store'});if(id!==requestId)return;
+  if(r.status===401){state.session={...state.session,authenticated:false};loginScreen();return}
+  if(!r.ok)throw Error();const d=await r.json();if(id!==requestId)return;
+  state.data=d;document.body.classList.remove('signed-out');render();
+ }catch{if(id===requestId)unavailable()}
 }
 function notice(text,warn=false){return '<div class="notice '+(warn?'warn':'')+'">'+icon(warn?'alert':'info')+'<span>'+text+'</span></div>'}
 function selectField(id,options,value,ic){return '<label class="field">'+(ic?icon(ic):'')+'<select aria-label="'+esc(id)+'" data-filter="'+esc(id)+'">'+options.map(([v,t])=>'<option value="'+esc(v)+'" '+(String(value)===String(v)?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>'}
@@ -94,6 +124,7 @@ function filterPanel(){
 function cats(){return state.data?.options.categories||[]}
 function section(title,sub='',action=''){return '<div class="section-head"><div><h2>'+title+'</h2>'+(sub?'<p>'+sub+'</p>':'')+'</div>'+action+'</div>'}
 function spark(i,d){
+ if(!d.total)return '';
  const key=metricKeys[i], m=d.metrics[key], windowDays=i<2?7:30, now=Date.parse(d.updatedAt), ids=new Set(m.ids);
  const mature=d.projects.filter(p=>p.coverage==='completa'&&Date.parse(p.firstProposal)+windowDays*86400000<=now&&Date.parse(p.observedThrough||'')>=Date.parse(p.firstProposal)+windowDays*86400000);
  const values=Array.from({length:6},(_,j)=>{
@@ -141,6 +172,7 @@ function queuePanel(d){
  (q.items.length>2?'<button class="link-btn" data-queue="'+q.id+'">Ver todos</button>':'')+'</section>').join('')+'</div>';
 }
 function chart(d){
+ if(!d.total)return '<section class="panel"><h2>Evolução de propostas</h2><p class="panel-sub">Aguardando dados para o gráfico.</p></section>';
  let arr=d.series;
  if(state.chart==='weekly'){
   const groups=[];for(let i=0;i<arr.length;i+=7)groups.push({date:arr[i].date,count:arr.slice(i,i+7).reduce((s,x)=>s+x.count,0)});arr=groups;
@@ -167,7 +199,7 @@ function dashboard(d){
  section('Indicadores de conversão','Taxas por coorte com janelas completas e observáveis.',toolbar())+filterPanel()+kpis(d)+
  '<div class="secondary-metrics">'+['advanceResponse','acceptGuarantee'].map(k=>'<button class="mini-stat" data-metric="'+k+'"><strong>'+pct(d.metrics[k].rate)+'</strong><small>'+esc(d.metrics[k].label)+' · '+d.metrics[k].n+'/'+d.metrics[k].den+'</small></button>').join('')+'</div><p class="panel-sub">'+fmt(d.responseProjects)+' projetos com resposta humana observada no recorte.</p>'+
  '<div class="dashboard-grid">'+chart(d)+'</div><div class="lower-grid">'+funnel(d)+profilePanel(d)+'</div>'+
- notice('Referência '+when(d.updatedAt)+' · '+(state.mode==='demo'?'Dados sintéticos para homologação.':'Fonte: eventos coletados da 99Freelas.')+(d.truncated?' A leitura atingiu o limite de registros.':''));
+ notice('Última sincronização: '+(d.lastSyncAt?esc(when(d.lastSyncAt)):'Nunca sincronizado')+(d.truncated?' · A leitura atingiu o limite de registros.':''));
 }
 function heading(id){const [title,desc]=pageInfo[id];return '<header class="plain-heading"><div class="eyebrow">Workspace LMX</div><h1>'+title+'</h1><p>'+desc+'</p></header>'}
 function tag(s,tone='neutral',ic=''){return '<span class="tag '+tone+'">'+(ic?icon(ic):'')+esc(label(s))+'</span>'}
@@ -193,11 +225,10 @@ function profile(d){
  (d.profile.length?'<div class="records">'+d.profile.map(e=>{const p=e.data;return '<section class="panel"><div class="panel-head"><div><h2>'+esc(p.profileVersion||'Retrato')+'</h2><p class="panel-sub">'+when(e.collectedAt)+'</p></div>'+tag(p.medal||'Retrato','')+'</div><div class="profile-metrics">'+[['Nota',p.rating],['Avaliações',p.reviews],['Recomendações',p.recommendations],['Concluídos',p.completed],[p.viewsLabel||'Visualizações',p.views],['Convites',p.invites]].map(([l,v])=>'<div class="mini-stat"><strong>'+(v==null?'—':fmt(v))+'</strong><small>'+esc(l)+'</small></div>').join('')+'</div>'+notice(p.viewsPeriod?'Período informado: '+esc(p.viewsPeriod):'Contador sem período informado. Exibido como retrato datado.')+'</section>'}).join('')+'</div>':empty('Aguardando um retrato verificável do perfil.'));
 }
 function sync(d){
- const success=d.batches.find(b=>b.completeness==='completa'&&b.rejected===0);
  return heading('sincronizacao')+section('Saúde da coleta','Resultados dos últimos lotes recebidos.')+
- '<div class="stat-grid"><div class="mini-stat"><strong>'+d.batches.length+'</strong><small>Lotes recentes</small></div><div class="mini-stat"><strong>'+(d.batches[0]?when(d.batches[0].at):'—')+'</strong><small>Última tentativa</small></div><div class="mini-stat"><strong>'+d.batches.reduce((s,b)=>s+b.rejected,0)+'</strong><small>Rejeitados</small></div></div>'+notice('Último sucesso completo: '+(success?esc(when(success.collectedAt||success.at)):'Não registrado'))+
+ '<div class="stat-grid"><div class="mini-stat"><strong>'+d.batches.length+'</strong><small>Lotes recentes</small></div><div class="mini-stat"><strong>'+(d.batches[0]?when(d.batches[0].at):'—')+'</strong><small>Última tentativa</small></div><div class="mini-stat"><strong>'+d.batches.reduce((s,b)=>s+b.rejected,0)+'</strong><small>Rejeitados</small></div></div>'+notice('Último sucesso completo: '+(d.lastSyncAt?esc(when(d.lastSyncAt)):'Nunca sincronizado'))+
  '<div class="records">'+(d.batches.length?d.batches.map(b=>'<section class="record"><div class="record-top">'+tag(b.completeness,b.completeness==='completa'?'green':'warm')+tag(b.source,'')+'</div><h3>'+esc(b.id)+'</h3><p>'+when(b.at)+'</p><div class="profile-metrics">'+[['Aceitos',b.accepted],['Duplicados',b.duplicates],['Rejeitados',b.rejected]].map(([l,n])=>'<div class="mini-stat"><strong>'+n+'</strong><small>'+l+'</small></div>').join('')+'</div></section>').join(''):empty('Nenhum lote recebido. A integração autenticada precisa ser validada.'))+'</div>'+
- notice(d.mode==='demo'?'Este lote é sintético e serve para testar a interface.':'Uma tentativa não confirma coleta completa. Verifique o resultado de cada lote.');
+ notice('Uma tentativa não confirma coleta completa. Verifique o resultado de cada lote.');
 }
 function stat(labelText,value,sub=''){
  return '<div class="mini-stat"><strong>'+esc(value)+'</strong><small>'+esc(labelText)+'</small>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div>';
@@ -252,8 +283,8 @@ function intelligence(d){
  notice('Classificações retrospectivas precisam de identificação. Diferenças observadas não demonstram causalidade.');
 }
 function reportRows(d){
- const rows=[['Fonte',state.mode==='demo'?'Sintética':'99Freelas'],['Referência',d.updatedAt],['Período',state.days||'Histórico'],['Categoria',state.category||'Todas'],['Origem',state.origin||'Todas'],['Aderência',state.affinity||'Todas'],[],['Indicador','Numerador','Denominador','Taxa (%)','Definição','Exclusões']];
- for(const m of Object.values(d.metrics))rows.push([m.label,m.n,m.den,m.rate??'Indefinida',m.definition,Object.entries(m.exclusions||{}).map(([k,v])=>k+': '+v).join(' / ')]);
+ const rows=[['Fonte','99Freelas'],['Última sincronização',d.lastSyncAt||'Nunca sincronizado'],['Período',state.days||'Histórico'],['Categoria',state.category||'Todas'],['Origem',state.origin||'Todas'],['Aderência',state.affinity||'Todas'],[],['Indicador','Numerador','Denominador','Taxa (%)','Definição','Exclusões']];
+ for(const m of Object.values(d.metrics))rows.push([m.label,m.n,m.den,m.rate??'Sem dados',m.definition,Object.entries(m.exclusions||{}).map(([k,v])=>k+': '+v).join(' / ')]);
  return rows;
 }
 function reports(d){
@@ -265,7 +296,7 @@ function render(){
  nav();modeLabel();if(!state.data)return;
  const d=state.data;
  const content=state.page==='hoje'||state.page==='visao'?dashboard(d):state.page==='propostas'?proposals(d):state.page==='followups'?followups(d):state.page==='perfil'?profile(d):state.page==='sincronizacao'?sync(d):state.page==='financeiro'?finance(d):state.page==='entregas'?deliveries(d):state.page==='inteligencia'?intelligence(d):reports(d);
- $('#content').innerHTML=content;
+ $('#content').innerHTML=(!d.hasCollection?'<div class="collection-banner" role="status">'+icon('sync')+'<div><b>Aguardando primeira coleta</b><p>Nunca sincronizado · Os indicadores serão preenchidos após uma coleta autorizada.</p></div></div>':'')+content;
 }
 function modal(title,body){
  $('#dialogContent').innerHTML='<div class="dialog-head"><h2>'+esc(title)+'</h2><button class="close" data-action="close" aria-label="Fechar">'+icon('x')+'</button></div>'+body;
@@ -275,7 +306,7 @@ function metricModal(k){
  const d=state.data,m=d.metrics[k];
  const exclusions=Object.entries(m.exclusions||{}).filter(([,n])=>n).map(([k,n])=>esc(({janela_incompleta:'Janela incompleta',cobertura_parcial:'Cobertura parcial',nao_medido:'Não medido',atualizacao_atrasada:'Atualização atrasada'})[k]||k)+' · '+n).join('<br>');
  modal(m.label,'<div class="stat-grid">'+stat('Taxa',pct(m.rate))+stat('Numerador',m.n)+stat('Denominador',m.den)+'</div><p>'+esc(m.definition)+'</p>'+
- notice('Fonte '+(state.mode==='demo'?'sintética':'99Freelas')+' · Referência '+esc(when(m.referenceAt)))+
+ notice('Fonte 99Freelas · Referência '+esc(when(m.referenceAt)))+
  (exclusions?'<p>Exclusões por motivo<br>'+exclusions+'</p>':'')+
  '<div class="stack">'+d.projects.filter(p=>(m.ids||[]).includes(p.projectId)).map(p=>'<button class="record" data-project="'+esc(p.projectId)+'"><b>'+esc(p.title||p.projectId)+'</b><p>'+date(p.firstProposal)+'</p></button>').join('')+'</div>');
 }
@@ -297,28 +328,27 @@ function milestoneModal(k){
  const m=state.data.operations.projects.flatMap(p=>p.plan).find(x=>x.key===k);if(!m)return;
  modal(m.code+' · '+label(m.state),'<p><b>'+esc(m.title||m.projectId)+'</b></p><div class="timeline">'+[['Motivo',m.reason],['Referência',when(m.referenceAt)],['Vencimento do marco',when(m.dueAt)],['Rodada prevista',when(roundAt(m.dueAt))],['Horário combinado',m.rescheduledAt?when(m.rescheduledAt):'Sem acordo registrado'],['Verificação',when(m.verifiedAt)],['Regra',m.ruleVersion],['Verificador',m.verifier||(m.derived?'Regra calculada':'Não medido')]].map(([a,b])=>'<div class="timeline-item"><b>'+a+'</b><small>'+esc(b)+'</small></div>').join('')+'</div>'+notice((m.derived?'Previsão calculada. ':'Decisão registrada. ')+'A decisão de envio pertence à rotina autorizada na plataforma.'));
 }
-function modeModal(){
- const session=state.session||{};
- modal('Origem dos dados','<p>Escolha a origem de consulta.</p><div class="stack"><button class="record" data-mode="demo">'+tag('Dados de teste','')+'<h3>Homologação</h3><p>Exemplos sintéticos separados dos dados privados.</p></button>'+
- (session.authenticated?'<button class="record" data-mode="live">'+tag('Área privada','green','lock')+'<h3>Dados reais</h3><p>Consulta autenticada ao banco privado.</p></button><button class="btn outline" data-action="logout">Sair da área privada</button>':
- session.keyLogin?'<form id="keyLogin" class="login-form"><label for="accessKey">Chave de acesso</label><input id="accessKey" type="password" autocomplete="current-password" required maxlength="256"><button class="btn" type="submit">Entrar na área privada</button><p id="loginError" role="alert"></p></form>':
- session.externalLogin?'<a href="/auth/login">Entrar com a conta autorizada</a>':'<p>O acesso privado ainda não está configurado.</p>')+'</div>');
-}
 document.addEventListener('submit',async e=>{
  if(e.target.id!=='keyLogin')return;e.preventDefault();
  const form=e.target,button=form.querySelector('button'),error=$('#loginError');button.disabled=true;error.textContent='';
  try{
   const r=await fetch('/auth/key',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:$('#accessKey').value})});
   const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao entrar');
-  state.session={...state.session,authenticated:true};state.mode='live';state.data=null;$('#dialog').close();await load();
+  state.session={...state.session,authenticated:true};state.data=null;document.body.classList.remove('signed-out');await load();
  }catch(err){error.textContent=err.message}finally{button.disabled=false;form.reset()}
 });
 
+async function logout(){
+ clearPrivate();state.session={...state.session,authenticated:false};
+ $('#content').innerHTML='<div class="loading">Encerrando sessão…</div>';
+ try{const r=await fetch('/auth/logout',{method:'POST'});if(!r.ok)throw Error();loginScreen()}
+ catch{$('#content').innerHTML='<div class="empty"><b>Não foi possível encerrar a sessão</b><p>Confirme a saída antes de deixar o dispositivo.</p><button class="btn outline" data-action="logout">Tentar sair novamente</button></div>'}
+}
 function exportCsv(){
  const d=state.data;if(!d)return;
  const rows=reportRows(d);
  const csv='\ufeff'+rows.map(row=>row.map(v=>'"'+String(v).replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"').join(';')).join('\r\n');
- const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='LMX-indicadores-'+state.mode+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('CSV preparado');
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='LMX-indicadores.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('CSV preparado');
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button,[data-point]');if(!b)return;
@@ -330,18 +360,16 @@ document.addEventListener('click',e=>{
  if(b.dataset.project){projectModal(b.dataset.project);return}
  if(b.dataset.milestone){milestoneModal(b.dataset.milestone);return}
  if(b.dataset.chart){state.chart=b.dataset.chart;render();return}
- if(b.dataset.mode){state.mode=b.dataset.mode;if($('#dialog').open)$('#dialog').close();state.category='';state.origin='';state.affinity='';state.data=null;$('#content').innerHTML='<div class="loading">Carregando dados…</div>';load();return}
  if(b.id==='menuToggle'){const open=!$('#sidebar').classList.contains('open');$('#sidebar').classList.toggle('open',open);$('#scrim').hidden=!open;b.setAttribute('aria-expanded',String(open));return}
- if(b.id==='modeButton'){modeModal();return}
+ if(b.id==='modeButton'){logout();return}
  switch(b.dataset.action){
-  case 'logout':{
-   fetch('/auth/logout',{method:'POST'}).then(r=>{if(!r.ok)throw Error();state.session={...state.session,authenticated:false};state.mode='demo';state.data=null;$('#dialog').close();load()}).catch(()=>toast('Não foi possível sair'));break;
-  }
   case 'close':$('#dialog').close();break;
   case 'filters':state.filtersOpen=!state.filtersOpen;render();break;
   case 'clear':state.category='';state.origin='';state.affinity='';load();break;
   case 'allqueue':state.queue='';state.status='';render();break;
   case 'retry':load();break;
+  case 'bootstrap':bootstrap();break;
+  case 'logout':logout();break;
   case 'csv':exportCsv();break;
   case 'print':{
    const sheet=document.createElement('section');sheet.className='print-sheet';
@@ -361,7 +389,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();if((e.key==='Enter'||e.key===' ')&&e.target.hasAttribute('data-point')){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
 function pointTip(e){
- const el=e.target.closest('[data-point]');if(!el)return;
+ const el=e.target.closest('[data-point]');if(!el||!state.data)return;
  const wrap=el.closest('.chart-wrap'),tip=wrap?.querySelector('.chart-tooltip');if(!tip)return;
  let arr=state.data.series;if(state.chart==='weekly'){const groups=[];for(let i=0;i<arr.length;i+=7)groups.push({date:arr[i].date,count:arr.slice(i,i+7).reduce((s,x)=>s+x.count,0)});arr=groups}
  const a=arr[Number(el.dataset.point)];if(!a)return;
@@ -373,7 +401,8 @@ document.addEventListener('focusout',e=>{if(e.target.closest('.chart-wrap')){con
 $('#scrim').addEventListener('click',closeMenu);
 window.addEventListener('popstate',()=>{state.page=titles[location.hash.slice(1)]?location.hash.slice(1):'hoje';render()});
 $('#workspaceIcon').innerHTML=icon('grid');$('#menuToggle').innerHTML=icon('menu');
-fetch('/api/session').then(r=>r.json()).then(s=>{state.session=s}).catch(()=>{});
-load();
+bootstrap();
 
 window.addEventListener('afterprint',()=>document.querySelectorAll('body > .print-sheet').forEach(el=>el.remove()));
+
+window.addEventListener('pageshow',e=>{if(e.persisted){clearPrivate();bootstrap()}});

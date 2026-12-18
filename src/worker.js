@@ -50,27 +50,23 @@ async function ingest(request,env){
  return jsonResponse(result);
 }
 async function dashboard(request,env,url){
- const mode=url.searchParams.get('mode')==='demo'?'demo':'live';
  const user=await identity(request,env);
- if(mode==='live'&&!user)return jsonResponse({error:'Acesso privado necessário'},401);
+ if(!user)return jsonResponse({error:'Acesso privado necessário'},401);
+ if(url.searchParams.has('mode')&&url.searchParams.get('mode')!=='live')return jsonResponse({error:'Modo de consulta inválido'},400);
  const days=Number(url.searchParams.get('days')||30);
  if(![0,7,30,90].includes(days))return jsonResponse({error:'Período inválido'},400);
  const filters={days,category:url.searchParams.get('category')||'',origin:url.searchParams.get('origin')||'',affinity:url.searchParams.get('affinity')||''};
- const now=Date.now();let events,batches=[],truncated=false;
- if(mode==='demo'){
-  events=demoEvents(now);
-  batches=[{source:'99freelas',batch_id:'teste-01',received_at:new Date(now-3600000).toISOString(),completeness:'completa',result:JSON.stringify({received:events.length,results:events.map(()=>({status:'criado'}))})}];
- }else{
-  if(!env.DB)return jsonResponse({error:'Banco indisponível'},503);
-  await audit(env.DB,user,'consulta_painel');
-  const rows=await env.DB.prepare('SELECT e.* FROM event_log e WHERE NOT EXISTS (SELECT 1 FROM event_log n WHERE n.source=e.source AND n.event_key=e.event_key AND n.revision>e.revision) ORDER BY e.occurred_at DESC LIMIT 5001').all();
-  truncated=rows.results.length>5000;
-  events=rows.results.slice(0,5000).map(r=>({key:r.event_key,revision:r.revision,type:r.type,occurredAt:r.occurred_at,collectedAt:r.collected_at,data:JSON.parse(r.payload),...(r.evidence_ref?{evidence:r.evidence_ref}:{})}));
-  batches=(await env.DB.prepare('SELECT * FROM ingest_batches ORDER BY received_at DESC LIMIT 30').all()).results;
- }
+ const now=Date.now();
+ if(!env.DB)return jsonResponse({error:'Banco indisponível'},503);
+ await audit(env.DB,user,'consulta_painel');
+ const rows=await env.DB.prepare('SELECT e.* FROM event_log e WHERE NOT EXISTS (SELECT 1 FROM event_log n WHERE n.source=e.source AND n.event_key=e.event_key AND n.revision>e.revision) ORDER BY e.occurred_at DESC LIMIT 5001').all();
+ const truncated=rows.results.length>5000;
+ const events=rows.results.slice(0,5000).map(r=>({key:r.event_key,revision:r.revision,type:r.type,occurredAt:r.occurred_at,collectedAt:r.collected_at,data:JSON.parse(r.payload),...(r.evidence_ref?{evidence:r.evidence_ref}:{})}));
+ const batches=(await env.DB.prepare('SELECT * FROM ingest_batches ORDER BY received_at DESC LIMIT 30').all()).results;
  const view=makeView(events,now,filters);
  view.batches=batches.map(b=>{const r=JSON.parse(b.result);return {source:b.source,id:b.batch_id,at:b.received_at,completeness:b.completeness,collectedAt:r.collectedAt||null,reason:r.reason||null,checkpoint:r.checkpoint||null,received:r.received,accepted:r.results.filter(x=>['criado','corrigido'].includes(x.status)).length,duplicates:r.results.filter(x=>x.status==='duplicado').length,rejected:r.results.filter(x=>x.status==='rejeitado').length}});
- return jsonResponse({...view,mode,truncated,filters});
+ const lastSync=await env.DB.prepare("SELECT received_at FROM ingest_batches WHERE completeness='completa' AND NOT EXISTS (SELECT 1 FROM json_each(ingest_batches.result,'$.results') WHERE json_extract(value,'$.status')='rejeitado') ORDER BY received_at DESC LIMIT 1").first();
+ return jsonResponse({...view,mode:'live',truncated,filters,lastSyncAt:lastSync?.received_at||null,hasCollection:events.length>0||batches.length>0});
 }
 export default {
  async fetch(request,env,ctx){
@@ -80,7 +76,7 @@ export default {
    if(url.pathname.startsWith('/auth/'))return await authRoute(request,env,url.pathname);
    if(url.pathname==='/api/ingest')return request.method==='POST'?await ingest(request,env):jsonResponse({error:'Método não permitido'},405);
    if(url.pathname==='/api/dashboard')return request.method==='GET'?await dashboard(request,env,url):jsonResponse({error:'Método não permitido'},405);
-   if(url.pathname==='/api/session')return jsonResponse({authenticated:!!(await identity(request,env)),externalLogin:oidcConfigured(env),keyLogin:keyConfigured(env),storage:!!env.DB,ingestConfigured:!!env.INGEST_TOKEN});
+   if(url.pathname==='/api/session')return jsonResponse({authenticated:!!(await identity(request,env)),externalLogin:oidcConfigured(env),keyLogin:keyConfigured(env)});
    if(request.method!=='GET'&&request.method!=='HEAD')return jsonResponse({error:'Método não permitido'},405);
    const path=url.pathname==='/'?'/index.html':url.pathname;
    if(!Object.hasOwn(ASSETS,path))return new Response('Página não encontrada',{status:404,headers:SECURITY});
@@ -90,4 +86,4 @@ export default {
   }catch{return jsonResponse({error:'Não foi possível concluir a operação. Tente novamente.'},500)}
  }
 };
-export { validateEvent, makeView, demoEvents, planMilestones, ingest };
+export { validateEvent, makeView, planMilestones, ingest };

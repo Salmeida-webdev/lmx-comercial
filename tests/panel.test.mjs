@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import worker,{validateEvent,makeView,demoEvents,planMilestones} from '../dist/server/index.js';
+import worker,{validateEvent,makeView,planMilestones} from '../dist/server/index.js';
 import {LocalD1} from '../scripts/local-db.mjs';
 const now=Date.parse('2026-12-18T13:00:00Z'), iso=d=>new Date(now-d*86400000).toISOString();
 const event=(type,key,data,days=10)=>({type,key,data,occurredAt:iso(days),collectedAt:iso(0),evidence:'test:'+key.replaceAll(':','-')});
@@ -48,10 +48,21 @@ test('ingestion requires token, is idempotent, detects conflicts and preserves r
  assert.equal(live.status,200);assert.equal((await live.json()).projects[0].category,'Automação');
  const count=DB.db.prepare('SELECT count(*) AS n FROM event_log').get().n;assert.equal(count,3);
 });
-test('synthetic demo stays separate from D1',async()=>{
- const DB=db();const demo=await worker.fetch(new Request('https://test/api/dashboard?mode=demo&days=90'),{DB});
- assert.equal((await demo.json()).total,30);
+test('demo is unavailable and database failures never return synthetic data',async()=>{
+ const DB=db(),env={DB,DEV_AUTH_ENABLED:'true',DEV_TRUSTED_HOST:'test',DEV_ALLOWED_USER_ID:'owner'};
+ const url='https://test/api/dashboard?mode=demo';
+ assert.equal((await worker.fetch(new Request(url),env)).status,401);
+ assert.equal((await worker.fetch(new Request(url,{headers:{'oai-authenticated-user-id':'owner'}}),env)).status,400);
  assert.equal(DB.db.prepare('SELECT count(*) AS n FROM event_log').get().n,0);
+ const unavailable=await worker.fetch(new Request('https://test/api/dashboard',{headers:{'oai-authenticated-user-id':'owner'}}),{...env,DB:null});
+ assert.equal(unavailable.status,503);
+});
+test('isolated ingestion populates dashboard and records real batch synchronization',async()=>{
+ const DB=db(),env={DB,INGEST_TOKEN:'test-token',DEV_AUTH_ENABLED:'true',DEV_TRUSTED_HOST:'test',DEV_ALLOWED_USER_ID:'owner'};
+ const read=()=>worker.fetch(new Request('https://test/api/dashboard',{headers:{'oai-authenticated-user-id':'owner'}}),env);
+ let v=await (await read()).json();assert.equal(v.hasCollection,false);assert.equal(v.lastSyncAt,null);
+ assert.equal((await worker.fetch(req(batch([project,proposal,reply])),env)).status,200);
+ v=await (await read()).json();assert.equal(v.hasCollection,true);assert.ok(v.lastSyncAt);assert.equal(v.total,1);assert.equal(v.batches.length,1);
 });
 test('restore a synthetic database backup in an isolated database',()=>{
  const original=db();original.db.prepare('INSERT INTO access_audit VALUES (?,?,?,?)').run('1','hash','consulta',iso(0));

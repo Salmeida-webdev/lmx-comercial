@@ -31,3 +31,15 @@ main{padding:28px 34px 34px;max-width:1600px;width:100%;margin:0 auto;flex:1}foo
 .secondary-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.secondary-metrics button{border:1px solid var(--line);text-align:left}
 .login-form{display:grid;gap:9px;min-width:0}.login-form label{font-size:14px;font-weight:700}.login-form input{width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--white)}.login-form p{margin:0;color:#93432d;font-size:13px}
 @media(max-width:380px){.crumb{display:none}.top-actions{min-width:0}.panel-head{flex-wrap:wrap}.funnel-row{grid-template-columns:85px minmax(0,1fr) 25px}.hero p{max-width:100%}.kpi{padding:10px}.spark{width:38px}.profile-metrics,.stat-grid{gap:6px}}
+
+/* Acesso e estado inicial da coleta */
+.signed-out .sidebar,.signed-out .menu-toggle,.signed-out .top-actions,.signed-out .scrim{display:none!important}
+.signed-out .layout{display:block}
+.access-card{max-width:420px;margin:clamp(24px,9vh,100px) auto;padding:clamp(22px,5vw,40px);background:var(--surface,#fff);border:1px solid #dce1e9;border-radius:18px}
+.access-card img{width:100px;height:auto;margin-bottom:20px}
+.access-card h1{margin:10px 0;font-size:2rem}
+.access-card p{color:#52647c}
+.access-card .login-form{margin-top:24px}
+.collection-banner{display:flex;align-items:flex-start;gap:12px;padding:16px 18px;margin-bottom:20px;border:1px solid #cbd5ef;border-radius:14px;background:#eef2ff;color:#243575}
+.collection-banner svg{width:22px;height:22px;flex:none}
+.collection-banner p{margin:4px 0 0;font-size:.9rem}

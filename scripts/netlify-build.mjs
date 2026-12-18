@@ -15,9 +15,9 @@ await writeFile('netlify-dist/_headers',[
  '/assets/*',
  '  Cache-Control: public, max-age=86400',
  '/app.js',
- '  Cache-Control: public, max-age=300',
+ '  Cache-Control: no-cache',
  '/app.css',
- '  Cache-Control: public, max-age=300',
+ '  Cache-Control: no-cache',
  ''
 ].join('\n'));
 for(const name of await readdir('netlify-dist/assets')){

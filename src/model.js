@@ -40,35 +40,6 @@ function validateEvent(e) {
  if (e.type==='correction') return 'usar_nova_revisao_do_evento';
  return null;
 }
-function demoEvents(now) {
- const out=[], date=(days,h=12)=>{const d=new Date(now-(days*DAY));d.setUTCHours(h,0,0,0);return d.toISOString()};
- const cats=['Sistemas web','Integrações','Automação','Sites','E-commerce','Aplicativos'];
- const titles=['Portal de atendimento','Integração de pagamentos','Automação de relatórios','Site institucional','Loja virtual','Aplicativo de reservas','Painel de operações','API de estoque','Fluxo de atendimento','Landing page','Catálogo digital','App de serviços','Gestão de contratos','Integração de CRM','Rotina financeira','Portal de membros','Loja de acessórios','Agenda de equipe','Sistema de chamados','API de pedidos','Automação comercial','Site de serviços','Checkout digital','App de entregas','Gestão de estoque','Integração fiscal','Relatórios de vendas','Site de cursos','Loja de produtos','App de agenda'];
- function add(type,id,at,data){out.push({type,key:type+':'+id,occurredAt:at,collectedAt:new Date(now).toISOString(),data,revision:1})}
- for(let i=0;i<30;i++){
-  const age=1+Math.floor(i*2.7), id='demo-'+(1001+i), at=date(age), d={projectId:id};
-  add('project',id,at,{...d,title:titles[i],category:cats[i%6],origin:i%5===0?'convite':'busca',affinity:i%7===0?'media':'alta',affinityMethod:'observada',coverage:'completa',observedThrough:new Date(now).toISOString(),status:i%8===0?'encerrado':'aberto',publishedAt:at});
-  add('proposal',id,at,{...d,amount:600+(i%6)*150,currency:'BRL',textVersion:'v2',profileVersion:'v1'});
-  if(i%3!==1 && age>2) add('message',id,date(age-1),{...d,role:'cliente',kind:i%7===0?'recusa':'resposta',conversationId:id});
-  if(i%4===0 && age>4) add('advance',id,date(age-3),{...d,kind:'proximo_passo'});
-  if(i%6===0 && age>6) add('accept',id,date(age-5),{...d,amount:900,currency:'BRL'});
-  if(i%12===0 && age>8) add('guarantee',id,date(age-7),{...d,amount:900,currency:'BRL'});
-  if(i%3===1 && i%8!==0) add('milestone',id,date(0,10),{...d,cycle:'A',code:age>7?'D7':age>3?'D3':'D1',referenceAt:at,dueAt:date(0,10),state:age>7?'dispensado':'devido',reason:age>7?'Sem informação nova':'Avaliar contexto do projeto',ruleVersion:'2.0',verifiedAt:date(0,10),verifier:'Coletor de teste'});
- }
- for(const i of [2,14,20]){
-  const id='demo-'+(1001+i),at=date(1,10);
-  add('milestone',id+':agreed',at,{projectId:id,cycle:'A',code:'D7',referenceAt:date(1+Math.floor(i*2.7)),dueAt:date(-2,13),state:'remarcado',reason:'Retorno combinado com o cliente',ruleVersion:'2.0',verifiedAt:at,verifier:'Coletor de teste'});
- }
- for(const i of [12,24]){
-  const id='demo-'+(1001+i),at=date(2);
-  add('finance',id+':guarantee',at,{projectId:id,kind:'garantia',amount:900+i*20,currency:'BRL'});
-  add('finance',id+':hours',at,{projectId:id,kind:'hora',hours:3+i/4,activity:'comercial'});
-  add('finance',id+':cost',at,{projectId:id,kind:'custo',cost:25,currency:'BRL'});
-  add('delivery',id+':delivery',at,{projectId:id,kind:'entregue',originalDue:date(3),currentDue:date(2),deliveredAt:at,reason:'Prazo observado'});
- }
- add('profile','current',date(0,10),{rating:4.92,reviews:21,recommendations:18,completed:32,rank:'Top Freelancer',medal:'Top Freelancer',views:284,viewsLabel:'Visualizações',profileVersion:'v1',invites:8,qualifiedInvites:5,proposalInvites:4,guaranteedInvites:1});
- return out;
-}
 // Calcula previsões de leitura. As decisões registradas têm prioridade e nunca são alteradas aqui.
 function planMilestones(project,now){
  const events=[...project.events].sort((a,b)=>Date.parse(a.occurredAt)-Date.parse(b.occurredAt));
